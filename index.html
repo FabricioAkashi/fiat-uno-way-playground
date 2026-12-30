@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fiat Uno Way FER4R10 — 3D Driving Playground</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+
+    <!-- Loading Overlay -->
+    <div id="loader" class="loader">
+      <div class="loader-card">
+        <div class="loader-plate">
+          <div class="plate-header">BRASIL</div>
+          <div class="plate-code">FER4R10</div>
+        </div>
+        <div class="loader-title">Fiat Novo Uno Way</div>
+        <div class="loader-bar">
+          <div id="loader-fill" class="loader-fill"></div>
+        </div>
+        <div id="loader-status" class="loader-status">Loading 3D model…</div>
+      </div>
+    </div>
+
+    <!-- Top-Left Minimal Control Bar -->
+    <header class="hud-top">
+      <div class="brand-pill">
+        <span class="fiat-dot"></span>
+        <span class="brand-name">FIAT UNO WAY</span>
+        <span class="brand-plate">FER4R10</span>
+      </div>
+
+      <div class="toolbar">
+        <button id="btn-cam" class="tool-btn" title="Cycle Camera (C)">
+          <span class="key-cap">C</span>
+          <span id="cam-label">Chase</span>
+        </button>
+        <button id="btn-trans" class="tool-btn is-active" title="Toggle Manual / Auto Gearbox (T)">
+          <span class="key-cap">T</span>
+          <span id="trans-label">Manual (MT)</span>
+        </button>
+        <button id="btn-ignition" class="tool-btn is-active" title="Start Engine Ignition (I)">
+          <span class="key-cap">I</span>
+          <span id="ignition-label">Engine ON</span>
+        </button>
+        <button id="btn-time" class="tool-btn" title="Lighting Mode (N)">
+          <span class="key-cap">N</span>
+          <span id="time-label">Day</span>
+        </button>
+        <button id="btn-lights" class="tool-btn is-active" title="Toggle Headlights (L)">
+          <span class="key-cap">L</span>
+          <span>Lights</span>
+        </button>
+        <button id="btn-audio" class="tool-btn" title="Toggle Engine Audio (M)">
+          <span class="key-cap">M</span>
+          <span id="audio-label">Sound Off</span>
+        </button>
+        <button id="btn-reset" class="tool-btn" title="Reset Car (R)">
+          <span class="key-cap">R</span>
+          <span>Reset</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Top-Right Live Playground Stats -->
+    <div class="hud-stats">
+      <div class="stat-chip">
+        <span class="stat-label">CONES</span>
+        <span id="stat-cones" class="stat-val">0 / 18</span>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-label">GOALS</span>
+        <span id="stat-goals" class="stat-val">0</span>
+      </div>
+    </div>
+
+    <!-- Goal / Air Toast Banner -->
+    <div id="toast" class="toast" aria-live="polite"></div>
+
+    <!-- Bottom-Left Keybind Legend -->
+    <aside id="controls-panel" class="controls-panel">
+      <div class="ctrl-row"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span>or Arrows — Gas / Steer / Brake</span></div>
+      <div class="ctrl-row"><kbd>Shift</kbd> / <kbd>F</kbd> <span>Hold Clutch</span> &nbsp;·&nbsp; <kbd>E</kbd> <span>Shift Up</span> &nbsp;·&nbsp; <kbd>Q</kbd> <span>Shift Down</span></div>
+      <div class="ctrl-row"><kbd>I</kbd> <span>Start Engine (if stalled)</span> &nbsp;·&nbsp; <kbd>T</kbd> <span>Manual / Auto</span></div>
+      <div class="ctrl-row"><kbd>Space</kbd> <span>Drift</span> &nbsp;·&nbsp; <kbd>H</kbd> <span>Horn</span> &nbsp;·&nbsp; <kbd>C</kbd> <span>Camera</span> &nbsp;·&nbsp; <kbd>L</kbd> <span>Lights</span> &nbsp;·&nbsp; <kbd>N</kbd> <span>Time</span></div>
+    </aside>
+
+    <!-- Bottom-Right Pedal + Fiat Uno Cluster Gauge -->
+    <div class="cluster-dock">
+      <div id="clutch-meter" class="clutch-meter" title="Clutch Pedal (Shift / F)">
+        <div class="clutch-track">
+          <div id="clutch-fill" class="clutch-fill"></div>
+          <div class="clutch-bite" title="Bite Point"></div>
+        </div>
+        <span class="clutch-label">CLUTCH</span>
+      </div>
+
+      <div class="cluster-hud" aria-label="Speedometer and Gear">
+        <svg class="gauge-svg" viewBox="0 0 180 180">
+          <!-- Background arc -->
+          <path
+            d="M 32 142 A 74 74 0 1 1 148 142"
+            fill="none"
+            stroke="rgba(255,255,255,0.12)"
+            stroke-width="10"
+            stroke-linecap="round"
+          />
+          <!-- Dynamic RPM / Speed Progress Arc -->
+          <path
+            id="rpm-arc"
+            d="M 32 142 A 74 74 0 1 1 148 142"
+            fill="none"
+            stroke="#f59e0b"
+            stroke-width="10"
+            stroke-linecap="round"
+            stroke-dasharray="348"
+            stroke-dashoffset="348"
+          />
+        </svg>
+        <div class="cluster-center">
+          <div id="shift-pill" class="shift-pill">SHIFT ▲</div>
+          <div id="hud-speed" class="speed-num">0</div>
+          <div class="speed-unit">KM/H</div>
+          <div class="lcd-strip">
+            <span class="lcd-gear"><span id="hud-mode">MT</span> <strong id="hud-gear">N</strong></span>
+            <span class="lcd-sep">|</span>
+            <span class="lcd-rpm"><span id="hud-rpm">850</span></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mobile / Touch D-Pad (hidden on desktop) -->
+    <div class="touch-controls">
+      <div class="touch-left">
+        <button data-key="left" class="touch-btn">◀</button>
+        <button data-key="right" class="touch-btn">▶</button>
+      </div>
+      <div class="touch-right">
+        <button data-key="brake" class="touch-btn touch-brake">BRK</button>
+        <button data-key="gas" class="touch-btn touch-gas">GAS</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
