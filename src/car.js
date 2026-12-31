@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { InDashCluster } from './dashCluster.js';
 
 // Generates a crisp tileable OEM pebble-grain micro-bump canvas texture for the Uno Way black plastics
 function createPlasticGrainTexture(size = 256, contrast = 28, repeat = 22) {
@@ -124,6 +125,7 @@ export class FiatUnoCar {
     // Rigged model references populated on GLB load
     this.wheels = [];
     this.steeringWheelPivot = null;
+    this.dashCluster = null;
     this.matHalogen = null;
     this.matTaillightRed = null;
     this.matTaillightClear = null;
@@ -177,6 +179,7 @@ export class FiatUnoCar {
           const model = gltf.scene;
           this._upgradeMaterials(model);
           this._rigWheelsAndCockpit(model);
+          this._mountLiveDashCluster(model);
           this._attachDynamicHeadlights();
 
           this.bodyGroup.add(model);
@@ -482,6 +485,17 @@ export class FiatUnoCar {
     }
   }
 
+  _mountLiveDashCluster(model) {
+    // Hide the static frozen Blender gauge mesh(es) so the live CanvasTexture cluster takes its place cleanly
+    model.traverse((node) => {
+      if (node.name && node.name.startsWith('Interior_Instrument_Cluster')) {
+        node.visible = false;
+      }
+    });
+    this.dashCluster = new InDashCluster();
+    this.bodyGroup.add(this.dashCluster.mesh);
+  }
+
   _attachDynamicHeadlights() {
     // 2 Real-Time Warm Halogen SpotLights beaming forward (+Z) from the Uno's headlights!
     for (const sx of [-0.56, 0.56]) {
@@ -621,18 +635,18 @@ export class FiatUnoCar {
   update(dt, input, onAirLand, onStall, onEngineStart) {
     if (!this.loaded) return;
 
-    // Authentic 1.0 Fire Evo (75 cv) 5-Speed Fiat Uno Way Gear Table (~13.5s 0-100 km/h!)
+    // Authentic 1.0 Fire Evo (75 cv) 5-Speed Fiat Uno Way Gear Table (~126 km/h top in 5th)
     const GEAR_SPECS = {
-      '-1': { maxV: 11.2, minV: 1.3, torque: 1.05, engBrake: 2.2 },  // R (~40 km/h)
-      '1':  { maxV: 11.4, minV: 1.3, torque: 1.25, engBrake: 2.5 },  // 1st (~41 km/h, ~3.4s)
-      '2':  { maxV: 20.2, minV: 3.4, torque: 0.78, engBrake: 1.8 },  // 2nd (~73 km/h)
-      '3':  { maxV: 29.2, minV: 6.2, torque: 0.52, engBrake: 1.3 },  // 3rd (~105 km/h)
-      '4':  { maxV: 37.5, minV: 9.0, torque: 0.34, engBrake: 0.95 }, // 4th (~135 km/h)
-      '5':  { maxV: 41.5, minV: 11.8, torque: 0.24, engBrake: 0.65 },// 5th (~149 km/h top)
+      '-1': { maxV: 10.5, minV: 1.3, torque: 1.05, engBrake: 2.2 },  // R (~38 km/h)
+      '1':  { maxV: 10.8, minV: 1.3, torque: 1.25, engBrake: 2.5 },  // 1st (~39 km/h)
+      '2':  { maxV: 18.6, minV: 3.3, torque: 0.78, engBrake: 1.8 },  // 2nd (~67 km/h)
+      '3':  { maxV: 25.8, minV: 5.8, torque: 0.52, engBrake: 1.3 },  // 3rd (~93 km/h)
+      '4':  { maxV: 31.2, minV: 8.2, torque: 0.34, engBrake: 0.95 }, // 4th (~112 km/h)
+      '5':  { maxV: 35.0, minV: 10.5, torque: 0.24, engBrake: 0.65 },// 5th (~126 km/h top)
     };
 
-    const maxSpeedAuto = 40.5;
-    const maxReverseAuto = -11.2;
+    const maxSpeedAuto = 35.0;
+    const maxReverseAuto = -10.5;
     const baseAccel = 3.6;        // realistic 1.0 Fire Evo base acceleration (~4.5 m/s^2 peak in 1st!)
     const brakeRate = 18.0;
     const dragCoast = 0.95;
@@ -711,16 +725,20 @@ export class FiatUnoCar {
             this.speed = 0;
           }
         } else if (g === -1) {
-          // Reverse gear with clutch engagement
+          // Reverse gear with clutch engagement & smooth rev-limiter hold
           const revSpeed = Math.max(0, -this.speed);
+          const revFrac = revSpeed / spec.maxV;
           if (throttle && !handbrake) {
             if (this.speed > 0.3) {
               longAccel = -brakeRate * 0.7;
-            } else if (revSpeed < spec.maxV) {
-              longAccel = -baseAccel * spec.torque * clutchEngage * Math.max(0.22, 1 - (revSpeed / spec.maxV) * 0.65);
+            } else if (revFrac < 1.0) {
+              const limTaper = 1.0 - THREE.MathUtils.smoothstep(revFrac, 0.88, 1.0);
+              longAccel = -baseAccel * spec.torque * clutchEngage * Math.max(0.22, 1 - revFrac * 0.65) * limTaper;
+              if (revFrac >= 0.985) onRevLimiter = true;
             } else {
               onRevLimiter = true;
-              longAccel = 2.0;
+              // Hold smoothly at reverse top speed instead of jerking backward
+              longAccel = Math.min(2.5, (revSpeed - spec.maxV) * 2.0);
             }
           } else {
             if (Math.abs(this.speed) > 0.08) {
@@ -730,7 +748,7 @@ export class FiatUnoCar {
             }
           }
         } else {
-          // Forward gears 1..5 with real clutch bite & torque
+          // Forward gears 1..5 with real clutch bite, torque curve & smooth rev-limiter hold (no awkward braking!)
           const fwdSpeed = Math.max(0, this.speed);
           const gearRatioFrac = fwdSpeed / spec.maxV;
           const lowEndBog = g >= 3 ? THREE.MathUtils.clamp(0.35 + gearRatioFrac * 1.45, 0.35, 1.0) : 1.0;
@@ -738,15 +756,20 @@ export class FiatUnoCar {
           if (throttle && !handbrake) {
             if (this.speed < -0.3) {
               longAccel = brakeRate * 0.7;
-            } else if (gearRatioFrac < 0.985) {
-              const highEndTaper = Math.max(0.22, 1.0 - Math.max(0, gearRatioFrac - 0.72) * 2.2);
-              longAccel = baseAccel * spec.torque * clutchEngage * lowEndBog * highEndTaper;
+            } else if (gearRatioFrac < 1.0) {
+              const highEndTaper = Math.max(0.24, 1.0 - Math.max(0, gearRatioFrac - 0.70) * 1.9);
+              // Smoothly taper thrust to 0 right at spec.maxV so top speed holds steady without lurching
+              const limTaper = 1.0 - THREE.MathUtils.smoothstep(gearRatioFrac, 0.90, 1.0);
+              longAccel = baseAccel * spec.torque * clutchEngage * lowEndBog * highEndTaper * limTaper;
+              if (gearRatioFrac >= 0.985) onRevLimiter = true;
             } else {
               onRevLimiter = true;
-              longAccel = -3.0;
+              // Only gently bleed excess speed if downshifted from faster gear; never slam brakes at top speed!
+              const excess = fwdSpeed - spec.maxV;
+              longAccel = excess > 0.05 ? -Math.min(5.0, excess * 1.8) : 0;
             }
           } else {
-            const overRevBrake = gearRatioFrac > 1.02 ? (gearRatioFrac - 1.0) * 18.0 : 0;
+            const overRevBrake = gearRatioFrac > 1.02 ? (gearRatioFrac - 1.0) * 12.0 : 0;
             if (Math.abs(this.speed) > 0.08) {
               longAccel = -Math.sign(this.speed) * (dragCoast + (spec.engBrake + overRevBrake) * clutchEngage);
             } else {
@@ -1054,7 +1077,7 @@ export class FiatUnoCar {
         this.gear = 'N';
         this.rpm = THREE.MathUtils.lerp(this.rpm, 850, Math.min(1, dt * 6));
       } else {
-        const gearBounds = [0, 32, 62, 96, 128, 175];
+        const gearBounds = [0, 30, 58, 86, 108, 126];
         let g = 1;
         for (let i = 1; i <= 5; i++) {
           if (kmh >= gearBounds[i - 1]) g = i;
@@ -1069,10 +1092,25 @@ export class FiatUnoCar {
       }
     }
 
-    // 9. Update Procedural Audio (reflecting live engine state & starter cranking!)
+    // 9. Update Live 3D In-Dash Instrument Cluster inside the Cockpit!
+    if (this.dashCluster) {
+      this.dashCluster.update(dt, {
+        rpm: this.rpm,
+        speedKmh: kmh,
+        gear: this.gear,
+        transmission: this.transmission,
+        lightsOn: this.lightsOn,
+        handbrake,
+        engineRunning: this.engineRunning,
+        cranking: this.crankingTimer > 0,
+        shiftLight: this.shiftLight,
+      });
+    }
+
+    // 10. Update Procedural Audio (reflecting live engine state & starter cranking!)
     this.audio.update(this.rpm, throttle, Math.max(0, driftIntensity), input.horn, this.engineRunning, this.crankingTimer > 0);
 
-    // 10. Apply final transforms
+    // 11. Apply final transforms
     this._syncTransform();
   }
 

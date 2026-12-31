@@ -331,20 +331,21 @@ export class PlaygroundWorld {
     addTabletop(68, 0, 6.8, 7.5, 9.0, 1.85);
 
     // 3 Iconic Brazilian Yellow-and-Black Speed Bumps (Lombadas!) near the front runway
+    const bumpW = 12.5;
+    const bumpL = 1.9;
+    const bumpH = 0.22;
+    const segs = 10;
+    const sw = bumpW / segs;
+    // Rotate half-cylinder FIRST so cylinder axis maps to X (road width) and arch bulges along +Y,
+    // THEN squash world Y down to bumpH (22 cm) so segments sit flush edge-to-edge with zero gaps!
+    const bumpSegGeo = new THREE.CylinderGeometry(bumpL / 2, bumpL / 2, sw, 16, 1, false, 0, Math.PI);
+    bumpSegGeo.rotateZ(Math.PI / 2);
+    bumpSegGeo.scale(1, bumpH / (bumpL / 2), 1);
+
     for (const bz of [-42, -52, -62]) {
-      const bumpW = 12.5;
-      const bumpL = 1.9;
-      const bumpH = 0.22;
       const grp = new THREE.Group();
-      const segs = 10;
-      const sw = bumpW / segs;
       for (let i = 0; i < segs; i++) {
-        const m = new THREE.Mesh(
-          new THREE.CylinderGeometry(bumpL / 2, bumpL / 2, sw, 14, 1, false, 0, Math.PI),
-          i % 2 === 0 ? yellowMat : blackMat
-        );
-        m.rotation.z = Math.PI / 2;
-        m.scale.set(1, bumpH / (bumpL / 2), 1);
+        const m = new THREE.Mesh(bumpSegGeo, i % 2 === 0 ? yellowMat : blackMat);
         m.position.set(-bumpW / 2 + sw * (i + 0.5), 0, 0);
         m.receiveShadow = true;
         m.castShadow = true;
