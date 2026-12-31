@@ -93,6 +93,7 @@ export class FiatUnoCar {
     this.heading = 0;          // 0 = facing +Z
     this.speed = 0;            // forward speed (m/s)
     this.lateralSpeed = 0;     // sideways drift velocity (m/s)
+    this.steeringWheel = 0;    // normalized steering wheel position [-1..+1], where ±1 = 2 full turns (±720°)
     this.steerAngle = 0;       // current front wheel angle (rad)
     this.wheelSpin = 0;        // cumulative wheel spin (rad)
     this.vy = 0;               // vertical air velocity (m/s)
@@ -609,6 +610,7 @@ export class FiatUnoCar {
     this.heading = 0;
     this.speed = 0;
     this.lateralSpeed = 0;
+    this.steeringWheel = 0;
     this.steerAngle = 0;
     this.vy = 0;
     this.grounded = true;
@@ -684,12 +686,46 @@ export class FiatUnoCar {
       }
     }
 
-    // 1. Speed-sensitive steering (agile at low speed, stable at high speed)
-    const speedRatio = Math.min(1, Math.abs(this.speed) / 34);
-    const maxSteer = THREE.MathUtils.lerp(0.56, 0.24, speedRatio);
-    const targetSteer = steerInput * maxSteer;
-    const steerLerp = steerInput !== 0 ? 8.5 : 10.5;
-    this.steerAngle = THREE.MathUtils.lerp(this.steerAngle, targetSteer, Math.min(1, dt * steerLerp));
+    // 1. Realistic 4-turn lock-to-lock steering rack (2 full turns / ±720° per side, ~22.5:1 mechanical ratio)
+    const speedRatio = Math.min(1, Math.abs(this.speed) / 35);
+    const maxLockAngle = 0.56; // ±32° front tire full lock at 2 full steering wheel turns
+    // Full ±2 turns at city/parking speeds; progressively calmer steering envelope at highway speeds
+    let maxWheelNorm = THREE.MathUtils.lerp(1.0, 0.16, Math.pow(speedRatio, 0.80));
+    if (handbrake) maxWheelNorm = Math.max(maxWheelNorm, 0.65);
+
+    if (steerInput !== 0) {
+      // Realistic hand-over-hand turning speed (~1.3s from center to 2 full turns at low speed, calmer at speed)
+      const baseTurnRate = THREE.MathUtils.lerp(0.76, 0.30, speedRatio);
+      // Slightly quicker when counter-steering back across center to catch slides naturally
+      const isCounterSteer = Math.sign(steerInput) !== Math.sign(this.steeringWheel) && Math.abs(this.steeringWheel) > 0.04;
+      const turnRate = isCounterSteer ? baseTurnRate * 1.55 : baseTurnRate;
+      this.steeringWheel = THREE.MathUtils.clamp(
+        this.steeringWheel + steerInput * turnRate * dt,
+        -maxWheelNorm,
+        maxWheelNorm
+      );
+    } else {
+      // Speed-dependent front-axle caster self-centering (gentle when parked, naturally unwinds when rolling)
+      const returnRate = 0.38 + Math.min(1.55, Math.abs(this.speed) * 0.11);
+      const step = returnRate * dt;
+      if (Math.abs(this.steeringWheel) <= step) {
+        this.steeringWheel = 0;
+      } else {
+        this.steeringWheel -= Math.sign(this.steeringWheel) * step;
+      }
+    }
+
+    // Clamp gently if accelerating into a tighter high-speed steering envelope
+    if (Math.abs(this.steeringWheel) > maxWheelNorm) {
+      this.steeringWheel = THREE.MathUtils.lerp(
+        this.steeringWheel,
+        Math.sign(this.steeringWheel) * maxWheelNorm,
+        Math.min(1, dt * 4.5)
+      );
+    }
+
+    // Exact 1:1 mechanical link between steering wheel turns and front tire angle
+    this.steerAngle = this.steeringWheel * maxLockAngle;
 
     // 2. Longitudinal acceleration, progressive Clutch Engagement & Engine Stalling!
     let longAccel = 0;
@@ -972,8 +1008,11 @@ export class FiatUnoCar {
     }
 
     if (this.steeringWheelPivot && this.steeringBaseQuat) {
-      // Spin 3D steering wheel inside cockpit smoothly (±380 deg lock-to-lock)!
-      const spinQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.steerAngle * 5.2);
+      // Exact 2 full turns (±720° = ±4π rad) from center to full lock on each side!
+      const spinQ = new THREE.Quaternion().setFromAxisAngle(
+        new THREE.Vector3(0, 1, 0),
+        this.steeringWheel * (Math.PI * 4)
+      );
       this.steeringWheelPivot.quaternion.copy(this.steeringBaseQuat).multiply(spinQ);
     }
 
