@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 // Generates a crisp tileable OEM pebble-grain micro-bump canvas texture for the Uno Way black plastics
-function createPlasticGrainTexture(size = 256, contrast = 34) {
+function createPlasticGrainTexture(size = 256, contrast = 28, repeat = 22) {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -17,11 +17,11 @@ function createPlasticGrainTexture(size = 256, contrast = 34) {
   ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(18, 18);
+  tex.repeat.set(repeat, repeat);
   return tex;
 }
 
-function createFabricWeaveTexture(size = 128) {
+function createFabricWeaveTexture(size = 128, repeat = 16) {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -38,8 +38,36 @@ function createFabricWeaveTexture(size = 128) {
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(22, 22);
+  tex.repeat.set(repeat, repeat);
   return tex;
+}
+
+// Ensures procedural Blender meshes without baked UVs still receive uniform micro-noise / fabric bump maps
+function ensureBoxUVs(geometry) {
+  if (!geometry || geometry.attributes.uv || !geometry.attributes.position) return;
+  if (!geometry.attributes.normal) geometry.computeVertexNormals();
+  const pos = geometry.attributes.position;
+  const norm = geometry.attributes.normal;
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    const pz = pos.getZ(i);
+    const ax = Math.abs(norm.getX(i));
+    const ay = Math.abs(norm.getY(i));
+    const az = Math.abs(norm.getZ(i));
+    if (ax >= ay && ax >= az) {
+      uvs[i * 2] = pz;
+      uvs[i * 2 + 1] = py;
+    } else if (ay >= ax && ay >= az) {
+      uvs[i * 2] = px;
+      uvs[i * 2 + 1] = pz;
+    } else {
+      uvs[i * 2] = px;
+      uvs[i * 2 + 1] = py;
+    }
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
 }
 
 export class FiatUnoCar {
@@ -167,12 +195,13 @@ export class FiatUnoCar {
   }
 
   _upgradeMaterials(model) {
-    const grainTex = createPlasticGrainTexture(256, 36);
-    const fineGrainTex = createPlasticGrainTexture(256, 22);
-    const fabricTex = createFabricWeaveTexture(128);
+    const grainTex = createPlasticGrainTexture(256, 26, 22);
+    const fineGrainTex = createPlasticGrainTexture(256, 18, 26);
+    const fabricTex = createFabricWeaveTexture(128, 16);
 
     model.traverse((node) => {
       if (!node.isMesh) return;
+      ensureBoxUVs(node.geometry);
       node.castShadow = true;
       node.receiveShadow = true;
 
@@ -184,33 +213,63 @@ export class FiatUnoCar {
         if (name.startsWith('Mat_Paint_Silver')) {
           return new THREE.MeshPhysicalMaterial({
             name,
-            color: new THREE.Color(0xb4bcc8),
-            metalness: 0.85,
+            color: new THREE.Color(0x9aa4b2),
+            metalness: 0.42,
             roughness: 0.20,
             clearcoat: 1.0,
-            clearcoatRoughness: 0.04,
-            envMapIntensity: 1.45,
+            clearcoatRoughness: 0.05,
+            envMapIntensity: 1.35,
           });
         }
         if (name.startsWith('Mat_Plastic_Cladding')) {
           return new THREE.MeshStandardMaterial({
             name,
-            color: new THREE.Color(0x282c32),
-            metalness: 0.02,
-            roughness: 0.68,
+            color: new THREE.Color(0x26292e),
+            metalness: 0.0,
+            roughness: 0.78,
             bumpMap: grainTex,
-            bumpScale: 0.008,
-            envMapIntensity: 0.75,
+            bumpScale: 0.005,
+            envMapIntensity: 0.65,
+          });
+        }
+        if (name.startsWith('Mat_Steering_Rim')) {
+          return new THREE.MeshPhysicalMaterial({
+            name,
+            color: new THREE.Color(0x2a2c30),
+            metalness: 0.0,
+            roughness: 0.62,
+            clearcoat: 0.14,
+            clearcoatRoughness: 0.50,
+            bumpMap: fineGrainTex,
+            bumpScale: 0.0025,
+            envMapIntensity: 0.85,
           });
         }
         if (name.startsWith('Mat_Trim_Black')) {
+          const isSteeringWheel =
+            (node.name && node.name.includes('Steering_Wheel')) ||
+            (node.parent && node.parent.name && node.parent.name.includes('Steering_Wheel'));
+          if (isSteeringWheel) {
+            return new THREE.MeshPhysicalMaterial({
+              name: 'Mat_Steering_Rim',
+              color: new THREE.Color(0x2a2c30),
+              metalness: 0.0,
+              roughness: 0.62,
+              clearcoat: 0.14,
+              clearcoatRoughness: 0.50,
+              bumpMap: fineGrainTex,
+              bumpScale: 0.0025,
+              envMapIntensity: 0.85,
+            });
+          }
           return new THREE.MeshStandardMaterial({
             name,
-            color: new THREE.Color(0x16181c),
-            metalness: 0.02,
-            roughness: 0.52,
+            color: new THREE.Color(0x26292e),
+            metalness: 0.0,
+            roughness: 0.74,
             bumpMap: fineGrainTex,
-            bumpScale: 0.004,
+            bumpScale: 0.0035,
+            envMapIntensity: 0.65,
           });
         }
         if (name.startsWith('Mat_Glass_Window')) {
@@ -281,21 +340,52 @@ export class FiatUnoCar {
           return mat;
         }
         if (name.startsWith('Mat_Fabric_Charcoal')) {
-          return new THREE.MeshStandardMaterial({
+          return new THREE.MeshPhysicalMaterial({
             name,
-            color: new THREE.Color(0x22252b),
-            roughness: 0.92,
+            color: new THREE.Color(0x282b30),
+            metalness: 0.0,
+            roughness: 0.88,
+            sheen: 0.35,
+            sheenRoughness: 0.85,
+            sheenColor: new THREE.Color(0x4b515c),
             bumpMap: fabricTex,
             bumpScale: 0.008,
           });
         }
         if (name.startsWith('Mat_Fabric_Way_Insert')) {
+          return new THREE.MeshPhysicalMaterial({
+            name,
+            color: new THREE.Color(0x586575),
+            metalness: 0.0,
+            roughness: 0.86,
+            sheen: 0.45,
+            sheenRoughness: 0.82,
+            sheenColor: new THREE.Color(0x7c8ca0),
+            bumpMap: fabricTex,
+            bumpScale: 0.011,
+          });
+        }
+        if (name.startsWith('Mat_Interior_Accent')) {
+          return new THREE.MeshPhysicalMaterial({
+            name,
+            color: new THREE.Color(0xb6bcc6),
+            metalness: 0.50,
+            roughness: 0.38,
+            clearcoat: 0.35,
+            clearcoatRoughness: 0.24,
+            envMapIntensity: 1.35,
+          });
+        }
+        if (name.startsWith('Mat_Interior_Dark')) {
           return new THREE.MeshStandardMaterial({
             name,
-            color: new THREE.Color(0x4b515c),
-            roughness: 0.92,
-            bumpMap: fabricTex,
-            bumpScale: 0.012,
+            color: new THREE.Color(0x2a2c30),
+            metalness: 0.0,
+            roughness: 0.70,
+            bumpMap: fineGrainTex,
+            bumpScale: 0.003,
+            envMapIntensity: 0.65,
+            side: THREE.DoubleSide,
           });
         }
         if (name.startsWith('Mat_Alloy_Wheel')) {
@@ -320,13 +410,15 @@ export class FiatUnoCar {
         if (name.startsWith('Mat_Tire_Rubber')) {
           return new THREE.MeshStandardMaterial({
             name,
-            color: new THREE.Color(0x141619),
-            roughness: 0.56,
+            color: new THREE.Color(0x26292e),
+            metalness: 0.0,
+            roughness: 0.80,
             bumpMap: fineGrainTex,
             bumpScale: 0.004,
+            envMapIntensity: 0.55,
           });
         }
-        if (name.startsWith('Mat_Interior_Dark') || name.startsWith('Mat_Interior_Light')) {
+        if (name.startsWith('Mat_Interior_Light')) {
           m.side = THREE.DoubleSide;
           return m;
         }
