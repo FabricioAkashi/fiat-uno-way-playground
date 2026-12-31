@@ -705,9 +705,12 @@ export class FiatUnoCar {
         maxWheelNorm
       );
     } else {
-      // Speed-dependent front-axle caster self-centering (gentle when parked, naturally unwinds when rolling)
-      const returnRate = 0.38 + Math.min(1.55, Math.abs(this.speed) * 0.11);
-      const step = returnRate * dt;
+      // Realistic front-axle caster self-centering: holds angle when parked, gently unwinds as you roll
+      const absV = Math.abs(this.speed);
+      const baseReturn = Math.min(0.62, absV * 0.032);
+      // Soft ease-out near dead center so it glides straight instead of snapping
+      const centerEase = 0.35 + 0.65 * Math.min(1, Math.abs(this.steeringWheel) / 0.14);
+      const step = baseReturn * centerEase * dt;
       if (Math.abs(this.steeringWheel) <= step) {
         this.steeringWheel = 0;
       } else {
